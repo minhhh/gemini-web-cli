@@ -6,7 +6,7 @@ There is no official API for consumer Gemini conversations, and Google Takeout e
 
 ## Install
 
-Nothing here is published to PyPI, so every route below installs from this checkout. A bare `.` names a local path, which is what keeps the resolver off the registry.
+Not on PyPI. Both routes install from this checkout.
 
 ### Run it from this folder
 
