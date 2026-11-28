@@ -6,10 +6,33 @@ There is no official API for consumer Gemini conversations, and Google Takeout e
 
 ## Install
 
+Nothing here is published to PyPI, so every route below installs from this checkout. A bare `.` names a local path, which is what keeps the resolver off the registry.
+
+### Run it from this folder
+
 ```sh
 uv sync --extra dev
 uv run gemini-web-cli doctor
 ```
+
+`uv sync` builds `.venv/` inside the checkout and installs the dev extras into it. Nothing is added to `PATH`, so every call is prefixed with `uv run`. This is the loop for developing the tool: edits under `src/` take effect on the next invocation, and `.venv` is per checkout, so each worktree needs its own `uv sync`.
+
+### Install the command everywhere, still running this folder's code
+
+```sh
+uv pip install -e .
+gemini-web-cli doctor
+```
+
+`-e` is editable. Instead of copying the package into site-packages, uv writes a `.pth` file that adds `src/` here to the import path, so the `gemini-web-cli` command runs the code in this folder and picks up edits without reinstalling. Reinstall after changing `dependencies`, `[project.scripts]`, or the version.
+
+Where it lands: `uv pip` targets whichever environment is active, meaning `$VIRTUAL_ENV` or `$CONDA_PREFIX`, and falls back to `.venv` here when neither is set. With a conda env active it installs into that conda env, not into `.venv`. Name the target explicitly when the ambient environment is not what you want:
+
+```sh
+uv pip install --python .venv/bin/python -e .
+```
+
+Uninstall with `uv pip uninstall gemini-web-cli`. To keep the command on `PATH` without touching any project or conda environment, use an isolated tool env instead: `uv tool install --editable .`, which lives under `uv tool dir` and installs one shim onto `PATH`.
 
 ## Global flags
 
