@@ -20,6 +20,13 @@ from gemini_web_cli.config import Settings
 from gemini_web_cli.errors import ToolError, auth_error
 
 _COOKIE_DOMAIN = ".google.com"
+# The scopes the Gemini web app actually reads. Google keeps a second copy of the
+# same auth cookies under country aliases (`.google.com.vn`) and per-service hosts
+# (`mail.google.com`), so an unfiltered read yields several values for
+# `__Secure-1PSID` and which one survives is arbitrary. The per-service OSID for
+# `gemini.google.com` is the opposite case: it is required, and the library's own
+# browser path drops it.
+_COOKIE_DOMAINS = frozenset({"google.com", ".google.com", "gemini.google.com", ".gemini.google.com"})
 _patched_browser: str | None = None
 _cookie_rows: dict[str, list[dict[str, Any]]] = {}
 
@@ -63,14 +70,57 @@ def _browser_rows(browser: str) -> list[dict[str, Any]]:
             "expires": cookie.expires,
         }
         for cookie in reader(domain_name=_COOKIE_DOMAIN)
-        if not cookie.is_expired()
+        if not cookie.is_expired() and cookie.domain in _COOKIE_DOMAINS
     ]
-    _cookie_rows[browser] = rows
-    return rows
+    newest: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["name"], row["domain"], row["path"])
+        current = newest.get(key)
+        if current is None or (row["expires"] or 0) > (current["expires"] or 0):
+            newest[key] = row
+    _cookie_rows[browser] = list(newest.values())
+    return _cookie_rows[browser]
 
 
 def _read_browser_cookies(browser: str) -> dict[str, str]:
     return {row["name"]: row["value"] for row in _browser_rows(browser)}
+
+
+def _carry_domains(client: Any, rows: list[dict[str, Any]]) -> None:
+    """Give the client the whole cookie set, each row at its own domain.
+
+    `__Secure-1PSID` alone is not a session. Without the `OSID` scoped to
+    `gemini.google.com`, Gemini answers 200 with an anonymous page and the
+    handshake scrapes a token out of it. The library copies only `__Secure-1PSID`
+    and `__Secure-1PSIDTS` out of a browser jar, so the rest has to arrive
+    through the base cookies the client is built with.
+    """
+    for row in rows:
+        client.cookies.set(
+            row["name"],
+            row["value"],
+            domain=row["domain"],
+            path=row["path"] or "/",
+            secure=True,
+        )
+
+
+def _require_authenticated(client: Any, browser: str) -> None:
+    """Refuse a session the server already called unauthenticated.
+
+    A signed-out browser still yields an `SNlM0e` because the sign-in page has
+    one too, so the handshake reports success and the failure only shows up as an
+    empty conversation list or an RPC that never returns.
+    """
+    status = getattr(getattr(client, "account_status", None), "name", "")
+    if status == "UNAUTHENTICATED":
+        raise auth_error(
+            f"Gemini answered {browser}'s cookies with an unauthenticated session",
+            hint=(
+                f"Sign in to https://gemini.google.com in {browser}, open a conversation, then re-run. "
+                "A signed-out browser still looks like a successful handshake."
+            ),
+        )
 
 
 def _single_browser_loader(browser: str):
@@ -158,21 +208,27 @@ async def open_client(settings: Settings) -> AsyncIterator[Any]:
         secure_1psid=cookies["__Secure-1PSID"],
         secure_1psidts=cookies.get("__Secure-1PSIDTS"),
     )
+    _carry_domains(client, _browser_rows(settings.browser))
     try:
         await client.init(timeout=settings.timeout, auto_refresh=True)
     except Exception as exc:  # noqa: BLE001 - narrowed by _translate
         raise _translate(exc) from exc
 
     source = str(getattr(client, "_cookie_source", ""))
-    if not _source_is_trusted(source, _session_psid(client), cookies["__Secure-1PSID"]):
+    try:
+        if not _source_is_trusted(source, _session_psid(client), cookies["__Secure-1PSID"]):
+            raise auth_error(
+                f"Session resolved from {source or 'unknown source'}, "
+                f"not from the cookies read from {settings.browser}",
+                hint=(
+                    "A merged or foreign cookie jar is in play. Delete the state dir and retry, "
+                    "or point --browser at the browser logged in to the intended account."
+                ),
+            )
+        _require_authenticated(client, settings.browser)
+    except ToolError:
         await client.close()
-        raise auth_error(
-            f"Session resolved from {source or 'unknown source'}, not from the cookies read from {settings.browser}",
-            hint=(
-                "A merged or foreign cookie jar is in play. Delete the state dir and retry, "
-                "or point --browser at the browser logged in to the intended account."
-            ),
-        )
+        raise
 
     try:
         yield client
