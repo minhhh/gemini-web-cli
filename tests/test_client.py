@@ -32,17 +32,40 @@ def _cookie(name: str, value: str) -> SimpleNamespace:
     return SimpleNamespace(name=name, value=value)
 
 
+class FakeJar:
+    """Domain-scoped cookie jar: `set` before init, `jar` after."""
+
+    def __init__(self) -> None:
+        self.jar: list[SimpleNamespace] = []
+        self.set_calls: list[tuple[str, str, str]] = []
+
+    def set(self, name, value, domain=None, path="/", secure=True):
+        del path, secure
+        self.set_calls.append((name, value, domain))
+        self.jar = [c for c in self.jar if c.name != name]
+        self.jar.append(_cookie(name, value))
+
+
 class FakeClient:
     """Mimics the library's cache-first init, keyed on __Secure-1PSID like the real one."""
 
-    def __init__(self, secure_1psid, secure_1psidts, *, source_override=None, psid_override=None):
+    def __init__(
+        self,
+        secure_1psid,
+        secure_1psidts,
+        *,
+        source_override=None,
+        psid_override=None,
+        status="AVAILABLE",
+    ):
         self._supplied = secure_1psid
         self._supplied_ts = secure_1psidts
         self._source_override = source_override
         self._psid_override = psid_override
         self._cookie_source = ""
-        self.cookies = SimpleNamespace(jar=[])
+        self.cookies = FakeJar()
         self.closed = False
+        self.account_status = SimpleNamespace(name=status)
 
     async def init(self, timeout=None, auto_refresh=True):
         del timeout, auto_refresh
@@ -58,7 +81,7 @@ class FakeClient:
         if self._psid_override:
             psid = self._psid_override
         self._cookie_source = source
-        self.cookies = SimpleNamespace(jar=[_cookie("__Secure-1PSID", psid), _cookie("__Secure-1PSIDTS", ts)])
+        self.cookies.jar = [_cookie("__Secure-1PSID", psid), _cookie("__Secure-1PSIDTS", ts)]
 
     async def close(self):
         self.closed = True
@@ -78,8 +101,13 @@ def fake_library(monkeypatch):
     """Patch the browser read and the client factory, returning the factory's call list."""
     created = []
 
-    def install(cookies, *, source_override=None, psid_override=None):
+    def install(cookies, *, source_override=None, psid_override=None, status="AVAILABLE"):
+        rows = [
+            {"name": name, "value": value, "domain": ".google.com", "path": "/", "expires": None}
+            for name, value in cookies.items()
+        ]
         monkeypatch.setattr(client_module, "_read_browser_cookies", lambda _browser: dict(cookies))
+        monkeypatch.setattr(client_module, "_browser_rows", lambda _browser: list(rows))
 
         def factory(secure_1psid, secure_1psidts):
             instance = FakeClient(
@@ -87,6 +115,7 @@ def fake_library(monkeypatch):
                 secure_1psidts,
                 source_override=source_override,
                 psid_override=psid_override,
+                status=status,
             )
             created.append(instance)
             return instance
@@ -145,10 +174,10 @@ def test_browser_scan_fallback_is_rejected(tmp_path, fake_library):
 
 
 class BrowserCookie:
-    def __init__(self, name: str, value: str, expired: bool = False) -> None:
+    def __init__(self, name: str, value: str, expired: bool = False, domain: str = ".google.com") -> None:
         self.name = name
         self.value = value
-        self.domain = ".google.com"
+        self.domain = domain
         self.path = "/"
         self.expires = 0
         self._expired = expired
@@ -251,3 +280,58 @@ def test_run_enforces_the_command_deadline():
     with pytest.raises(ToolError) as excinfo:
         client_module.run(slow(), Settings(timeout=0.05))
     assert excinfo.value.code == "timeout"
+
+
+@pytest.mark.usefixtures("fake_browser")
+def test_country_aliases_and_foreign_hosts_are_dropped(monkeypatch):
+    monkeypatch.setattr(
+        sys.modules["browser_cookie3"],
+        "edge",
+        lambda **_kw: [
+            BrowserCookie("__Secure-1PSID", "psid-com", domain=".google.com"),
+            BrowserCookie("__Secure-1PSID", "psid-vn", domain=".google.com.vn"),
+            BrowserCookie("OSID", "osid-gemini", domain="gemini.google.com"),
+            BrowserCookie("OSID", "osid-mail", domain="mail.google.com"),
+            BrowserCookie("NID", "nid", domain="accounts.google.com"),
+        ],
+    )
+
+    rows = client_module._browser_rows("edge")
+    kept = {(row["name"], row["domain"]) for row in rows}
+    assert kept == {("__Secure-1PSID", ".google.com"), ("OSID", "gemini.google.com")}
+    assert client_module._read_browser_cookies("edge")["__Secure-1PSID"] == "psid-com"
+
+
+def test_domain_scoped_duplicates_keep_the_newest_expiry(fake_browser, monkeypatch):
+    del fake_browser
+    older = BrowserCookie("OSID", "osid-old", domain="gemini.google.com")
+    older.expires = 100
+    newer = BrowserCookie("OSID", "osid-new", domain="gemini.google.com")
+    newer.expires = 200
+    other_scope = BrowserCookie("OSID", "osid-myaccount", domain="myaccount.google.com")
+    monkeypatch.setattr(sys.modules["browser_cookie3"], "edge", lambda **_kw: [older, newer, other_scope])
+    client_module._cookie_rows.clear()
+
+    rows = client_module._browser_rows("edge")
+    assert [(row["value"], row["domain"]) for row in rows] == [("osid-new", "gemini.google.com")]
+
+
+def test_open_client_carries_the_per_service_osid(tmp_path, fake_library):
+    fake_library({"__Secure-1PSID": PSID_A, "__Secure-1PSIDTS": "ts-a", "OSID": "osid-gemini"})
+
+    _run(Settings(browser="edge", home=tmp_path))
+
+    set_calls = fake_library.created[0].cookies.set_calls
+    assert ("OSID", "osid-gemini", ".google.com") in set_calls
+    assert ("__Secure-1PSID", PSID_A, ".google.com") in set_calls
+
+
+def test_unauthenticated_session_is_refused(tmp_path, fake_library):
+    fake_library({"__Secure-1PSID": PSID_A, "__Secure-1PSIDTS": "ts-a"}, status="UNAUTHENTICATED")
+
+    with pytest.raises(ToolError) as excinfo:
+        _run(Settings(browser="edge", home=tmp_path))
+    assert excinfo.value.code == "auth_failed"
+    assert excinfo.value.exit_code == 3
+    assert "gemini.google.com" in (excinfo.value.hint or "")
+    assert fake_library.created[0].closed

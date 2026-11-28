@@ -45,6 +45,9 @@ Guards in `client.py`:
 - Only the browser given by `--browser` is read. The library's scan is replaced in `sys.modules["gemini_webapi.utils.get_access_token"].load_browser_cookies`
 - Cookies are passed explicitly. After init the session's `__Secure-1PSID` must match the browser's, and `cookie_source` must be `Base Cookies` or a `Cache` hit: the cache lives in the tool's state dir, keyed by that same `__Secure-1PSID`, and carries the rotated `__Secure-1PSIDTS`. Anything else (`Browser (...)`, `Guest`, a cache for a different session) aborts. Rejecting every cache hit made the second run per `--home` fail with `auth_failed`
 - `GEMINI_COOKIE_PATH` points at the tool's own state dir, never the shared temp cache
+- Rows are kept only for `google.com`, `.google.com` and the `gemini.google.com` scopes, keyed by (name, domain, path) with the furthest expiry winning. Google stores a second copy of the same auth cookies under country aliases (`.google.com.vn`) and per-service hosts, so an unfiltered read produces several `__Secure-1PSID` values and which one survives is arbitrary
+- The whole cookie set is copied onto the client before `init`, each row at its own domain. `__Secure-1PSID` alone is not a session: without the `OSID` scoped to `gemini.google.com`, Gemini serves an anonymous page, and the library's own browser path copies only `__Secure-1PSID` and `__Secure-1PSIDTS`
+- A session the server calls `UNAUTHENTICATED` is refused at open. The sign-in page carries `SNlM0e` too, so a signed-out browser otherwise looks like a successful handshake and fails later as an empty list or a request that never returns
 
 Note the patching gotcha: `import gemini_webapi.utils.get_access_token as gat` returns the *function* re-exported by the package, not the module. Patch through `sys.modules` or the assignment silently does nothing.
 
