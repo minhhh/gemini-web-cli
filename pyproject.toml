@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gemini-web-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "Gemini web app from the command line. JSON on stdout, logs on stderr."
 readme = "README.md"
 requires-python = ">=3.11"

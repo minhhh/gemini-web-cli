@@ -6,10 +6,33 @@ There is no official API for consumer Gemini conversations, and Google Takeout e
 
 ## Install
 
+Not on PyPI. Both routes install from this checkout.
+
+### Run from this folder
+
 ```sh
 uv sync --extra dev
 uv run gemini-web-cli doctor
 ```
+
+`.venv/` is per checkout, so each new worktree needs its own `uv sync`. Nothing lands on `PATH`; prefix calls with `uv run`.
+
+### Install the command, running this folder's code
+
+```sh
+uv pip install -e .
+gemini-web-cli doctor
+```
+
+`-e` writes a `.pth` pointing at `src/`, so the command picks up edits without reinstalling. Reinstall after changing dependencies, `[project.scripts]`, or the version.
+
+`uv pip` targets the active env (`$VIRTUAL_ENV` or `$CONDA_PREFIX`), falling back to `.venv`. An active conda env wins over `.venv`; name the target to override:
+
+```sh
+uv pip install --python .venv/bin/python -e .
+```
+
+Undo with `uv pip uninstall gemini-web-cli`. To keep it out of every project env: `uv tool install --editable .`.
 
 ## Global flags
 
