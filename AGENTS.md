@@ -82,7 +82,7 @@ src/gemini_web_cli/
     └── doctor.py   self checks
 ```
 
-The repo holds the package and nothing else. The agent helpers (`worktree`, `implementer`, `reviewer`) are installed on PATH from `~/gitrepos/tools/agent-scripts`, so they are available here, in a worktree, and in every other project.
+The repo holds the package and nothing else. The agent helpers (`worktree`, `implementer`, `reviewer`) are installed in `~/.local/bin`, so they are available here, in a worktree, and in every other project.
 
 ## Working on it
 
@@ -105,11 +105,7 @@ Defaults: `--browser edge`, state at `~/.local/state/gemini-web-cli`, 90s per co
 
 The worktree decides where the edits land. The credential decides which GitHub actor does the pushing, and those are separate choices.
 
-The three helpers are `worktree`, `implementer` and `reviewer`, installed on PATH from `~/gitrepos/tools/agent-scripts`. They are not in this repo, because one install serves every project and a fix to a helper lands once. On a machine that has not run the installer yet:
-
-```sh
-~/gitrepos/tools/agent-scripts/install.sh   # symlinks into ~/.local/bin
-```
+The three helpers are `worktree`, `implementer` and `reviewer`, installed in `~/.local/bin` and therefore on PATH. Use them by name. They are not in this repo: one install serves every project, so a fix to a helper lands once and a task branch never carries a copy.
 
 When asked to implement a feature or a fix:
 
@@ -142,14 +138,14 @@ The rules that permissions do not enforce, so they are discipline:
 - Never commit as the implementer in the main checkout, and never push `main` from a worktree. The ruleset's admin bypass applies to your PAT, so it will not stop you
 - Never let the reviewer role commit. It has no author identity for a reason
 - Both wrappers read secrets from `$HOME`, so they behave the same in every worktree. Do not copy a key or a PAT into a repo, and do not add them to a worktree
-- Do not patch a helper from inside this repo. A change to `worktree`, `implementer` or `reviewer` is its own change in `~/gitrepos/tools/agent-scripts`, and mixing it into a task branch makes the PR unreviewable
+- Do not patch a helper from inside this repo. `worktree`, `implementer` and `reviewer` are installed in `~/.local/bin` and maintained outside this repo, so a helper change in a task branch makes the PR unreviewable
 
 Mechanics worth knowing:
 
 - Worktrees live at `<parent>/.worktrees/<repo>/<slug>`, outside the repo, so no ignore entry is needed
 - One worktree per task, one branch per worktree, removed after merge. `worktree prune` clears stale records left by a manual `rm -rf`
 - `worktree list` shows what is checked out where, which is the first thing to run when a branch in `git branch` is checked out but not visible in the main checkout
-- The helpers are installed on PATH rather than committed here, so a worktree uses whatever version the machine has. That is why they never need copying into a checkout, and why editing one in place only affects this machine
+- The helpers are installed into `~/.local/bin` rather than committed here, so a worktree uses whatever version the machine has. That is why they never need copying into a checkout, and why editing one in place only affects this machine
 - The commit author name is free text. github.com renders the account that owns the author email instead, so `minhhh-agent-implementer <4078393+minhhh@users.noreply.github.com>` reads `minhhh` on the web and the agent name in `git log --format='%an'`. Expected, not a misconfiguration. A `[bot]` badge needs the App's bot-owner email, which would move the commits off your account
 
 ## Toolchain notes
