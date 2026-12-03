@@ -82,6 +82,8 @@ src/gemini_web_cli/
     └── doctor.py   self checks
 ```
 
+The repo holds the package and nothing else. The agent helpers (`worktree`, `implementer`, `reviewer`) are installed in `~/.local/bin`, so they are available here, in a worktree, and in every other project.
+
 ## Working on it
 
 ```sh
@@ -103,13 +105,15 @@ Defaults: `--browser edge`, state at `~/.local/state/gemini-web-cli`, 90s per co
 
 The worktree decides where the edits land. The credential decides which GitHub actor does the pushing, and those are separate choices.
 
+The three helpers are `worktree`, `implementer` and `reviewer`, installed in `~/.local/bin` and therefore on PATH. Use them by name. They are not in this repo: one install serves every project, so a fix to a helper lands once and a task branch never carries a copy.
+
 When asked to implement a feature or a fix:
 
 1. Pick a kebab-case slug that says what the change is, not what number the issue has: `timeout-exit-code`, not `issue-42`
 2. Create the worktree and move into it. This prints the path and nothing else, so capture it
 
    ```sh
-   wt=$(scripts/worktree.sh new timeout-exit-code)   # branch impl/timeout-exit-code from origin/main
+   wt=$(worktree new timeout-exit-code)             # branch impl/timeout-exit-code from origin/main
    cd "$wt"
    uv sync --extra dev                              # .venv is per checkout, not shared
    ```
@@ -118,14 +122,14 @@ When asked to implement a feature or a fix:
 4. Commit and push as the implementer identity. Never plain `git commit` with the ambient git config
 
    ```sh
-   scripts/implementer.sh commit "fix: return exit 1 when the thread is missing"
-   scripts/implementer.sh git push -u origin HEAD
-   scripts/implementer.sh gh pr create --fill
+   implementer commit "fix: return exit 1 when the thread is missing"
+   implementer git push -u origin HEAD
+   implementer gh pr create --fill
    ```
 
-5. Review is the other role and the other credential: `scripts/reviewer.sh pr review <n> --comment -b "..."` from the main checkout. The bot's approval is what satisfies the required approval, since you cannot approve your own PR
+5. Review is the other role and the other credential: `reviewer pr review <n> --comment -b "..."` from the main checkout. The bot's approval is what satisfies the required approval, since you cannot approve your own PR
 6. Report back the worktree path, the branch, and the PR URL. Those three are what the user needs to look at the work
-7. After the PR merges, remove the worktree from the main checkout: `scripts/worktree.sh rm timeout-exit-code`
+7. After the PR merges, remove the worktree from the main checkout: `worktree rm timeout-exit-code`
 
 Do not use a worktree for reading. Answering a question, grepping the code, or reviewing a PR needs no checkout and no branch, and creates clutter to clean up.
 
@@ -134,12 +138,14 @@ The rules that permissions do not enforce, so they are discipline:
 - Never commit as the implementer in the main checkout, and never push `main` from a worktree. The ruleset's admin bypass applies to your PAT, so it will not stop you
 - Never let the reviewer role commit. It has no author identity for a reason
 - Both wrappers read secrets from `$HOME`, so they behave the same in every worktree. Do not copy a key or a PAT into a repo, and do not add them to a worktree
+- Do not patch a helper from inside this repo. `worktree`, `implementer` and `reviewer` are installed in `~/.local/bin` and maintained outside this repo, so a helper change in a task branch makes the PR unreviewable
 
 Mechanics worth knowing:
 
 - Worktrees live at `<parent>/.worktrees/<repo>/<slug>`, outside the repo, so no ignore entry is needed
-- One worktree per task, one branch per worktree, removed after merge. `scripts/worktree.sh prune` clears stale records left by a manual `rm -rf`
-- `scripts/worktree.sh list` shows what is checked out where, which is the first thing to run when a branch in `git branch` is checked out but not visible in the main checkout
+- One worktree per task, one branch per worktree, removed after merge. `worktree prune` clears stale records left by a manual `rm -rf`
+- `worktree list` shows what is checked out where, which is the first thing to run when a branch in `git branch` is checked out but not visible in the main checkout
+- The helpers are installed into `~/.local/bin` rather than committed here, so a worktree uses whatever version the machine has. That is why they never need copying into a checkout, and why editing one in place only affects this machine
 - The commit author name is free text. github.com renders the account that owns the author email instead, so `minhhh-agent-implementer <4078393+minhhh@users.noreply.github.com>` reads `minhhh` on the web and the agent name in `git log --format='%an'`. Expected, not a misconfiguration. A `[bot]` badge needs the App's bot-owner email, which would move the commits off your account
 
 ## Toolchain notes
